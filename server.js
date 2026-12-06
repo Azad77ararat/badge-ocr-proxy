@@ -31,15 +31,18 @@ app.post('/ocr', async (req, res) => {
     const params = new URLSearchParams();
     params.append('apikey', OCR_API_KEY);
     params.append('base64Image', imageBase64);
-    params.append('language', 'eng');
+    // auto: يتعرف على الألمانية والتركية وغيرها (ü ö ä ß ç ş ...) بدل الإنجليزية فقط
+    params.append('language', 'auto');
     params.append('OCREngine', '2'); // محرك OCR.space الأحدث والأدق للنصوص القصيرة
     params.append('scale', 'true');
-    params.append('isOverlayRequired', 'false');
+    // overlay = مواقع وأحجام الأسطر، حتى يختار التطبيق السطر ذو الخط الأكبر (الاسم)
+    params.append('isOverlayRequired', 'true');
 
     const ocrResponse = await fetch('https://api.ocr.space/parse/image', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: params.toString()
+      body: params.toString(),
+      signal: AbortSignal.timeout(18000) // ينتهي قبل مهلة التطبيق (20 ث)
     });
 
     const data = await ocrResponse.json();
@@ -49,10 +52,16 @@ app.post('/ocr', async (req, res) => {
       return res.status(502).json({ error: message });
     }
 
-    const parsedText =
-      (data.ParsedResults && data.ParsedResults[0] && data.ParsedResults[0].ParsedText) || '';
+    const result = (data.ParsedResults && data.ParsedResults[0]) || {};
+    const parsedText = result.ParsedText || '';
+    const overlayLines = (result.TextOverlay && result.TextOverlay.Lines) || [];
+    const lines = overlayLines.map((l) => ({
+      text: l.LineText || (l.Words || []).map((w) => w.WordText).join(' '),
+      height: Number(l.MaxHeight) || 0,
+      top: Number(l.MinTop) || 0
+    })).filter((l) => l.text);
 
-    res.json({ text: parsedText.trim() });
+    res.json({ text: parsedText.trim(), lines });
   } catch (err) {
     res.status(500).json({ error: err.message || 'Unknown server error' });
   }
